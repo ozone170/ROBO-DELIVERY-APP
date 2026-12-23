@@ -3,15 +3,17 @@ import {
   AlertTriangle,
   Bot,
   Cpu,
+  Gamepad2,
   Gauge,
   Hand,
   Minus,
   Moon,
+  Navigation,
   OctagonAlert,
-  Play,
   Plug,
   PlugZap,
   Plus,
+  Route,
   Sun,
   Unplug,
   Volume2,
@@ -50,6 +52,74 @@ function formatTime(): string {
   const mm = String(now.getMinutes()).padStart(2, '0');
   const ss = String(now.getSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+interface SpeedControlProps {
+  label: string;
+  speed: number;
+  disabled: boolean;
+  accentClass: string;
+  compact?: boolean;
+  onStep: (cmd: '+' | '-') => void;
+}
+
+function SpeedControl({
+  label,
+  speed,
+  disabled,
+  accentClass,
+  compact = false,
+  onStep,
+}: SpeedControlProps) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/85 px-3.5 ${
+        compact ? 'py-2' : 'py-2.5'
+      }`}
+    >
+      <div className="flex items-center gap-2.5">
+        <Gauge className={`${compact ? 'w-4 h-4' : 'w-5 h-5'} ${accentClass}`} />
+        {compact ? (
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              {label}
+            </span>
+            <span className="text-base font-black font-mono text-white">{speed}</span>
+          </div>
+        ) : (
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
+            <p className="text-lg font-black font-mono text-white leading-tight">{speed}</p>
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onStep('-')}
+          aria-label="Decrease speed (-)"
+          className={`flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            compact ? 'w-10 h-9' : 'w-11 h-10'
+          }`}
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onStep('+')}
+          aria-label="Increase speed (+)"
+          className={`flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            compact ? 'w-10 h-9' : 'w-11 h-10'
+          }`}
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function App() {
@@ -101,7 +171,7 @@ export function App() {
 
   useEffect(() => {
     if (!toastError) return;
-    const timer = window.setTimeout(() => setToastError(null), 4500);
+    const timer = window.setTimeout(() => setToastError(null), 4000);
     return () => window.clearTimeout(timer);
   }, [toastError]);
 
@@ -127,13 +197,16 @@ export function App() {
       }
     }
 
-    if (line.includes('MODE:AUTO')) {
+    if (line.includes('STATUS:AUTO_DELIVERY') || line.includes('MODE:AUTO')) {
       setRobotMode('AUTO');
-    } else if (line.includes('MODE:MANUAL')) {
+      activeDriveRef.current = null;
+      activeKeyRef.current = null;
+      setActiveDirection(null);
+    } else if (line.includes('STATUS:MANUAL') || line.includes('MODE:MANUAL')) {
       setRobotMode('MANUAL');
     }
 
-    if (line.includes('LANE:YELLOW')) {
+    if (line.includes('LANE:YELLOW_LIGHT') || line.includes('LANE:YELLOW')) {
       setLane('YELLOW');
     } else if (line.includes('LANE:DARK')) {
       setLane('DARK');
@@ -192,6 +265,7 @@ export function App() {
   const startDrive = useCallback(
     (dir: DriveDirection) => {
       unlockAlertAudio();
+      if (robotModeRef.current !== 'MANUAL') return;
       if (statusRef.current !== 'connected') {
         showNotice('Not connected. Tap Connect or enable Demo mode.');
         return;
@@ -222,7 +296,7 @@ export function App() {
     sendCommand('S');
   }, [sendCommand]);
 
-  // Safety stop when pointer lifts outside a button
+  // Safety stop when pointer lifts outside a D-pad button
   useEffect(() => {
     if (!activeDirection) return;
     const handleGlobalRelease = () => {
@@ -264,7 +338,7 @@ export function App() {
     };
   }, [transport]);
 
-  // Desktop keyboard WASD / Arrow keys + Space stop
+  // Desktop keyboard WASD / Arrow keys (Manual mode) + Space emergency stop (both modes)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (connectModalOpen || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -281,6 +355,8 @@ export function App() {
         }
         return;
       }
+
+      if (robotModeRef.current !== 'MANUAL') return;
 
       const key = e.key.toLowerCase();
       const dir = KEY_TO_DIRECTION[key];
@@ -318,37 +394,50 @@ export function App() {
     }
   };
 
-  const handleAutoMode = () => {
+  const switchToManualMode = useCallback(
+    (includeStopSafety: boolean) => {
+      unlockAlertAudio();
+      activeDriveRef.current = null;
+      activeKeyRef.current = null;
+      setActiveDirection(null);
+      setRobotMode('MANUAL');
+
+      if (statusRef.current !== 'connected') {
+        showNotice('Not connected. Tap Connect or enable Demo mode to send commands.');
+        return;
+      }
+
+      void transport.sendCommand('M');
+      if (includeStopSafety) {
+        void transport.sendCommand('S');
+      }
+    },
+    [showNotice, transport]
+  );
+
+  const switchToAutoMode = useCallback(() => {
     unlockAlertAudio();
-    if (status !== 'connected') {
-      showNotice('Not connected. Tap Connect or enable Demo mode.');
-      return;
-    }
     activeDriveRef.current = null;
     activeKeyRef.current = null;
     setActiveDirection(null);
     setRobotMode('AUTO');
     setStopAlertVisible(false);
-    void transport.sendCommand('A');
-  };
 
-  const handleManualMode = () => {
-    unlockAlertAudio();
-    if (status !== 'connected') {
-      showNotice('Not connected. Tap Connect or enable Demo mode.');
+    if (statusRef.current !== 'connected') {
+      showNotice('Not connected. Tap Connect or enable Demo mode to send commands.');
       return;
     }
-    setRobotMode('MANUAL');
-    void transport.sendCommand('M');
-  };
+
+    void transport.sendCommand('A');
+  }, [showNotice, transport]);
 
   const handleLaneChange = (nextLane: LaneMode) => {
     unlockAlertAudio();
+    setLane(nextLane);
     if (status !== 'connected') {
       showNotice('Not connected. Tap Connect or enable Demo mode.');
       return;
     }
-    setLane(nextLane);
     void transport.sendCommand(nextLane === 'YELLOW' ? 'Y' : 'D');
   };
 
@@ -391,16 +480,16 @@ export function App() {
 
   return (
     <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col">
-      <div className="flex-1 w-full max-w-lg mx-auto flex flex-col gap-3.5 px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-        {/* Header */}
-        <header className="rounded-2xl border border-slate-800/90 bg-slate-900/85 p-3.5 shadow-lg space-y-3">
+      <div className="flex-1 w-full max-w-lg mx-auto flex flex-col gap-2.5 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))]">
+        {/* Connection Header */}
+        <header className="rounded-2xl border border-slate-800/90 bg-slate-900/85 p-3 shadow-lg space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="p-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
                 <Bot className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-lg font-extrabold tracking-tight text-white leading-tight truncate">
+                <h1 className="text-base font-extrabold tracking-tight text-white leading-tight truncate">
                   RoboDeliver
                 </h1>
                 <p className="text-[11px] text-slate-400 font-mono truncate">
@@ -410,7 +499,6 @@ export function App() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Mute Audio Alerts Toggle */}
               <button
                 type="button"
                 onClick={() => {
@@ -428,7 +516,6 @@ export function App() {
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
 
-              {/* Quick Demo Mode Toggle */}
               <button
                 type="button"
                 onClick={() => void handleToggleDemo()}
@@ -442,7 +529,6 @@ export function App() {
                 Demo
               </button>
 
-              {/* Connect / Disconnect */}
               {isConnected && !isDemo ? (
                 <button
                   type="button"
@@ -468,46 +554,82 @@ export function App() {
             </div>
           </div>
 
-          {/* Status Badges Row */}
-          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
             <button
               type="button"
               onClick={() => setConnectModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wide cursor-pointer ${connectionBadge.pillClass}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide cursor-pointer ${connectionBadge.pillClass}`}
             >
               <span className={`w-2 h-2 rounded-full ${connectionBadge.dotClass}`} />
               {connectionBadge.label}
             </button>
 
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wider ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wider ${
                 robotMode === 'AUTO'
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                  : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
               }`}
             >
               MODE: {robotMode}
             </span>
 
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wider ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wider ${
                 lane === 'YELLOW'
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                   : 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200'
               }`}
             >
-              LANE: {lane}
+              LANE: {lane === 'YELLOW' ? 'YELLOW / LIGHT' : 'DARK'}
             </span>
           </div>
         </header>
+
+        {/* Prominent Full-Width Mode Switcher (Always Visible, Zero Scrolling) */}
+        <div
+          role="tablist"
+          aria-label="Robot operating mode"
+          className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/95 p-1.5 shadow-lg"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={robotMode === 'MANUAL'}
+            onClick={() => switchToManualMode(true)}
+            className={`flex items-center justify-center gap-2 rounded-xl border py-3 px-2 text-xs sm:text-sm font-black tracking-wide transition cursor-pointer ${
+              robotMode === 'MANUAL'
+                ? 'border-sky-400 bg-sky-600 text-white shadow-[0_0_20px_rgba(2,132,199,0.45)]'
+                : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+            }`}
+          >
+            <Gamepad2 className="w-4 h-4 shrink-0" />
+            <span>MANUAL CONTROL</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={robotMode === 'AUTO'}
+            onClick={switchToAutoMode}
+            className={`flex items-center justify-center gap-2 rounded-xl border py-3 px-2 text-xs sm:text-sm font-black tracking-wide transition cursor-pointer ${
+              robotMode === 'AUTO'
+                ? 'border-emerald-400 bg-emerald-600 text-white shadow-[0_0_20px_rgba(5,150,105,0.45)]'
+                : 'border-transparent bg-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+            }`}
+          >
+            <Route className="w-4 h-4 shrink-0" />
+            <span>AUTO DELIVERY</span>
+          </button>
+        </div>
 
         {/* Stop Alert Banner (ALERT:STOPPED) */}
         {stopAlertVisible && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-3 rounded-2xl border-2 border-rose-500 bg-rose-600/25 px-4 py-3 text-rose-100 shadow-[0_0_25px_rgba(244,63,94,0.3)] animate-pulse"
+            className="flex items-center justify-between gap-2.5 rounded-2xl border-2 border-rose-500 bg-rose-600/25 px-3.5 py-2.5 text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.35)] animate-pulse"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
               <p className="text-xs sm:text-sm font-bold leading-snug">
                 Robot Stopped at Destination — Take Manual Control
@@ -526,7 +648,7 @@ export function App() {
 
         {/* Inline Error / Notice Toast */}
         {toastError && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-950/70 px-3.5 py-2 text-xs text-amber-200">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-950/75 px-3 py-2 text-xs text-amber-200">
             <span>{toastError}</span>
             <button
               type="button"
@@ -539,13 +661,13 @@ export function App() {
           </div>
         )}
 
-        {/* Demo Mode Quick Simulator Bar */}
+        {/* Demo Mode Simulator Controls (Always Accessible in Both Modes) */}
         {isDemo && (
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2">
             <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-200">Simulator Active</p>
+              <p className="text-xs font-bold text-amber-200">Demo Simulator Active</p>
               <p className="text-[11px] text-amber-300/75 truncate">
-                Test D-pad &amp; trigger destination stop alert
+                Simulates Bluetooth replies &amp; destination alerts
               </p>
             </div>
             <button
@@ -561,155 +683,134 @@ export function App() {
           </div>
         )}
 
-        {/* Hold-to-Move D-Pad */}
-        <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 shadow-lg space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Manual Drive Control
-            </h2>
-            <span className="text-[11px] font-mono text-slate-400">
-              {activeDirection ? `DRIVING: ${activeDirection}` : 'IDLE (S)'}
-            </span>
-          </div>
-
-          <DPad
-            activeDirection={activeDirection}
-            disabled={!isConnected}
-            onDriveStart={startDrive}
-            onDriveStop={stopDrive}
-            onImmediateStop={immediateStop}
-          />
-
-          <p className="text-center text-[11px] text-slate-500">
-            Hold button to move, release to stop · Desktop: WASD / Arrows, Space = Stop
-          </p>
-        </section>
-
-        {/* Delivery, Lane & Speed Panel */}
-        <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 shadow-lg space-y-3.5">
-          {/* Auto / Manual Row */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={handleAutoMode}
-              disabled={!isConnected}
-              className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                robotMode === 'AUTO' && isConnected
-                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.25)]'
-                  : 'border-emerald-600/50 bg-emerald-600/15 text-emerald-200 hover:bg-emerald-600/25'
-              }`}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Start Auto Delivery (A)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleManualMode}
-              disabled={!isConnected}
-              className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                robotMode === 'MANUAL' && isConnected
-                  ? 'border-slate-400 bg-slate-700/60 text-white'
-                  : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700/80'
-              }`}
-            >
-              <Hand className="w-4 h-4" />
-              <span>Manual Mode (M)</span>
-            </button>
-          </div>
-
-          {/* Full-width EMERGENCY STOP */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              if (!isConnected) return;
-              if (e.pointerType === 'mouse' && e.button !== 0) return;
-              e.preventDefault();
-              immediateStop();
-            }}
-            onClick={() => {
-              if (!isConnected) {
-                showNotice('Not connected. Tap Connect or enable Demo mode.');
-              }
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-            disabled={!isConnected}
-            className="dpad-control touch-none select-none w-full flex items-center justify-center gap-2.5 rounded-xl border-2 border-rose-500 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] py-3.5 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_24px_rgba(225,29,72,0.35)] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            <OctagonAlert className="w-5 h-5" />
-            EMERGENCY STOP (S)
-          </button>
-
-          {/* Lane Toggle */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Line / Lane Calibration
-            </span>
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-950/80 p-1 border border-slate-800">
-              <button
-                type="button"
-                disabled={!isConnected}
-                onClick={() => handleLaneChange('YELLOW')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  lane === 'YELLOW'
-                    ? 'bg-amber-500 text-slate-950 shadow-sm'
-                    : 'text-amber-300/80 hover:bg-slate-800/70'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                Yellow / Light (Y)
-              </button>
-
-              <button
-                type="button"
-                disabled={!isConnected}
-                onClick={() => handleLaneChange('DARK')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  lane === 'DARK'
-                    ? 'bg-indigo-500 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/70'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                Dark Lane (D)
-              </button>
+        {/* Mode-Specific Main View */}
+        {robotMode === 'MANUAL' ? (
+          /* MANUAL CONTROL VIEW */
+          <section className="rounded-2xl border border-sky-500/25 bg-slate-900/80 p-3.5 shadow-lg space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-sky-200">
+                  Manual Drive D-Pad
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                {activeDirection ? `DRIVING: ${activeDirection}` : 'IDLE (S)'}
+              </span>
             </div>
-          </div>
 
-          {/* Speed Readout & Adjustment */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-3.5 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <Gauge className="w-5 h-5 text-sky-400" />
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Motor Speed
+            <DPad
+              activeDirection={activeDirection}
+              disabled={!isConnected}
+              onDriveStart={startDrive}
+              onDriveStop={stopDrive}
+              onImmediateStop={immediateStop}
+            />
+
+            <SpeedControl
+              label="Speed"
+              speed={speed}
+              disabled={!isConnected}
+              accentClass="text-sky-400"
+              compact
+              onStep={handleSpeedStep}
+            />
+
+            <p className="text-center text-[11px] text-slate-500">
+              Hold direction to move, release to stop · Keys: WASD / Arrows, Space = Stop
+            </p>
+          </section>
+        ) : (
+          /* AUTO DELIVERY VIEW (D-Pad Hidden to Prevent Accidental Touch) */
+          <section className="rounded-2xl border border-emerald-500/35 bg-slate-900/85 p-4 shadow-lg space-y-3.5">
+            {/* Active Status Card */}
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5">
+              <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0">
+                <Navigation className="w-5 h-5 animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-emerald-200">Autonomous Lane Mode</p>
+                <p className="text-xs text-emerald-100/85 leading-relaxed">
+                  Auto Delivery Active — following lane until stop bar
                 </p>
-                <p className="text-lg font-black font-mono text-white leading-tight">{speed}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={!isConnected}
-                onClick={() => handleSpeedStep('-')}
-                aria-label="Decrease speed (-)"
-                className="flex items-center justify-center w-11 h-10 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={!isConnected}
-                onClick={() => handleSpeedStep('+')}
-                aria-label="Increase speed (+)"
-                className="flex items-center justify-center w-11 h-10 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+            {/* Lane Type Toggle (Y / D) */}
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Lane Type Calibration
+              </span>
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-950/85 p-1 border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleLaneChange('YELLOW')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 px-2.5 text-xs font-bold transition cursor-pointer ${
+                    lane === 'YELLOW'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-amber-300/85 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                  <span>Yellow / Light Lane</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleLaneChange('DARK')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 px-2.5 text-xs font-bold transition cursor-pointer ${
+                    lane === 'DARK'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Dark Lane</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
+
+            <SpeedControl
+              label="Cruise Speed"
+              speed={speed}
+              disabled={!isConnected}
+              accentClass="text-emerald-400"
+              onStep={handleSpeedStep}
+            />
+
+            {/* Large STOP & Switch to Manual Button */}
+            <button
+              type="button"
+              onClick={() => switchToManualMode(false)}
+              className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-sky-400/70 bg-sky-600/25 hover:bg-sky-600/35 active:scale-[0.98] py-3.5 px-4 text-sm font-extrabold text-sky-100 transition cursor-pointer"
+            >
+              <Hand className="w-4 h-4" />
+              <span>STOP &amp; Switch to Manual</span>
+            </button>
+          </section>
+        )}
+
+        {/* Persistent Full-Width EMERGENCY STOP (Visible in Both Modes) */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            if (!isConnected) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            immediateStop();
+          }}
+          onClick={() => {
+            if (!isConnected) {
+              showNotice('Not connected. Tap Connect or enable Demo mode.');
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+          disabled={!isConnected}
+          className="dpad-control touch-none select-none w-full flex items-center justify-center gap-2.5 rounded-2xl border-2 border-rose-500 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] py-3.5 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_24px_rgba(225,29,72,0.35)] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          <OctagonAlert className="w-5 h-5" />
+          EMERGENCY STOP (S)
+        </button>
 
         {/* Collapsible Serial Log */}
         <SerialLog

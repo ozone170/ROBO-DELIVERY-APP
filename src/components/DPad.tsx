@@ -67,7 +67,7 @@ export function DPad({
               if (disabled) return;
               onDriveStop();
             }}
-            className={`${gridClass} dpad-control touch-none select-none flex flex-col items-center justify-center min-h-[78px] rounded-2xl border transition-all duration-75 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+            className={`${gridClass} dpad-control touch-none select-none flex flex-col items-center justify-center min-h-[70px] rounded-2xl border transition-all duration-75 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               isActive
                 ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-[0_0_24px_rgba(56,189,248,0.35)] scale-[0.96]'
                 : 'bg-slate-900/90 border-slate-700/80 text-slate-100 hover:bg-slate-800/90 hover:border-slate-600 active:scale-[0.96]'
@@ -93,7 +93,7 @@ export function DPad({
           e.preventDefault();
           onImmediateStop();
         }}
-        className="col-start-2 row-start-2 dpad-control touch-none select-none flex flex-col items-center justify-center min-h-[78px] rounded-2xl border border-rose-500/60 bg-rose-950/70 text-rose-100 hover:bg-rose-900/70 active:bg-rose-600 active:scale-[0.95] transition-all duration-75 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-inner"
+        className="col-start-2 row-start-2 dpad-control touch-none select-none flex flex-col items-center justify-center min-h-[70px] rounded-2xl border border-rose-500/60 bg-rose-950/70 text-rose-100 hover:bg-rose-900/70 active:bg-rose-600 active:scale-[0.95] transition-all duration-75 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-inner"
       >
         <Square className="w-6 h-6 mb-0.5 fill-rose-400 text-rose-400" />
         <span className="text-xs font-bold tracking-wider">

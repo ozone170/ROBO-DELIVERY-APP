@@ -427,11 +427,11 @@ export class RobotTransportService {
       this.demoSpeed = Math.max(30, this.demoSpeed - 15);
       this.handleIncomingLine(`SPEED:${this.demoSpeed}`);
     } else if (command === 'A') {
-      this.handleIncomingLine('MODE:AUTO');
+      this.handleIncomingLine('STATUS:AUTO_DELIVERY');
     } else if (command === 'M') {
-      this.handleIncomingLine('MODE:MANUAL');
+      this.handleIncomingLine('STATUS:MANUAL');
     } else if (command === 'Y') {
-      this.handleIncomingLine('LANE:YELLOW');
+      this.handleIncomingLine('LANE:YELLOW_LIGHT');
     } else if (command === 'D') {
       this.handleIncomingLine('LANE:DARK');
     }
