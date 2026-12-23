@@ -1,0 +1,8 @@
+{
+  "appId": "com.robodeliver.app",
+  "appName": "RoboDeliver",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#020617"
+  }
+}

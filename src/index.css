@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+    background-color: #020617;
+    color: #f1f5f9;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.dpad-control {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}

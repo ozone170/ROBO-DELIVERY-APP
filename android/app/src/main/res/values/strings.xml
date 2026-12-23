@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RoboDeliver</string>
+    <string name="title_activity_main">RoboDeliver</string>
+    <string name="package_name">com.robodeliver.app</string>
+    <string name="custom_url_scheme">com.robodeliver.app</string>
+</resources>
